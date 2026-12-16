@@ -134,7 +134,7 @@ last verified: never (not rehearsed)
 Secrets are issued again, not recovered.
 
 1. Get the executing account, shared drive and watched mailbox from the private record, or create new ones.
-2. Create the Apps Script project. Copy the files listed in `DEPLOYMENT.md`, plus `WebApp.gs`, which that list leaves out. Leave out the older files in section 2.
+2. Create the Apps Script project. Copy the files listed in `DEPLOYMENT.md`, plus `WebApp.gs`, which that list leaves out. Leave out the older files in section 2. With a new mailbox, set `TRIGGER_EMAIL` in `Config.gs` to its address in the project, and do not commit that address here.
 3. Replace `appsscript.json` and turn on the two advanced services.
 4. Set `SHARED_DRIVE_ID`, then run `bootstrapSecureLocker()` and `initLogSpreadsheet()`.
 5. Deploy as a web app. Set `WEBAPP_URL`.

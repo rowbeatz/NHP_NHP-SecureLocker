@@ -1,6 +1,7 @@
 // Syntax check for sources that ship as is: node .github/scripts/check-sources.mjs [--known=<file>]
-// .gs / .js parse as scripts, alone and together (Apps Script loads one shared scope);
+// .gs parses alone and together (Apps Script loads one shared scope); .js passes `node --check`;
 // .html has balanced tags, and its inline scripts and Apps Script scriptlets parse; .json parses.
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import vm from 'node:vm';
@@ -25,7 +26,7 @@ const parseJs = (label, code) => attempt(label, () => new vm.Script(code, { file
 
 function checkTags(html) {
   const stack = [];
-  const text = html.replace(/<!--[\s\S]*?-->/g, '').replace(/(<(script|style)\b[^>]*>)[\s\S]*?(<\/\2>)/gi, '$1$3');
+  const text = html.replace(/<!--[\s\S]*?-->|(<(script|style)\b[^>]*>)[\s\S]*?(<\/\2>)/gi, '$1$3');
   for (const [, close, raw, , self] of text.matchAll(/<(\/?)([a-z][\w:-]*)((?:"[^"]*"|'[^']*'|[^"'>])*?)(\/?)>/gi)) {
     const tag = raw.toLowerCase();
     if (VOID.has(tag) || self) continue;
@@ -42,10 +43,17 @@ const scopes = new Map();
 for (const file of files) {
   const ext = extname(file);
   if (ext === '.json') attempt(file, () => JSON.parse(readFileSync(file, 'utf8')));
-  if (ext === '.gs' || ext === '.js') {
+  if (ext === '.js') {
+    attempt(file, () => {
+      try { execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' }); } catch (e) {
+        throw new Error(String(e.stderr).match(/^\w*Error: .*$/m)?.[0] ?? e.message);
+      }
+    });
+  }
+  if (ext === '.gs') {
     const code = readFileSync(file, 'utf8');
     parseJs(file, code);
-    scopes.set(dirname(file), `${scopes.get(dirname(file)) ?? ''}${code}\n;`);
+    if (!known.includes(file)) scopes.set(dirname(file), `${scopes.get(dirname(file)) ?? ''}${code}\n;`);
   }
   if (ext === '.html') {
     const source = readFileSync(file, 'utf8');
@@ -53,16 +61,17 @@ for (const file of files) {
     if (scriptlets.length) parseJs(`${file} (scriptlets)`, `(function () {${scriptlets.join('\n')}\n})`);
     const html = source.replace(/<\?!?=[\s\S]*?\?>/g, '0').replace(/<\?[\s\S]*?\?>/g, '');
     attempt(`${file} (tags)`, () => checkTags(html));
-    for (const [, attrs, code] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
-      if (!/\bsrc=|type=["'](?:module|application\/)/i.test(attrs)) parseJs(`${file} (inline script)`, code);
+    for (const [, attrs, code] of html.matchAll(/<!--[\s\S]*?-->|<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+      if (attrs !== undefined && !/\bsrc=|type=["'](?:module|application\/)/i.test(attrs)) parseJs(`${file} (inline script)`, code);
     }
   }
 }
 for (const [dir, code] of scopes) parseJs(`${dir} (all scripts together)`, code);
 
-const isKnown = (e) => known.some((k) => e.startsWith(`${k} `) || e.startsWith(`${k}:`));
+const isAbout = (e, k) => e.startsWith(`${k} `) || e.startsWith(`${k}:`);
+const isKnown = (e) => known.some((k) => isAbout(e, k));
 const fatal = errors.filter((e) => !isKnown(e));
-for (const k of known) if (!errors.some((e) => e.startsWith(k))) fatal.push(`${k}: passes now, remove --known=${k}`);
+for (const k of known) if (!errors.some((e) => isAbout(e, k))) fatal.push(`${k}: passes now, remove --known=${k}`);
 if (!checks) fatal.push('nothing was checked');
 for (const e of errors.filter(isKnown)) console.log(`KNOWN ${e}`);
 for (const e of fatal) console.error(`FAIL ${e}`);
